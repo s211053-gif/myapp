@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>作文評分系統 Ultimate AI</title>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+
+<style>
+body{font-family:-apple-system;background:#f4f6fb;padding:20px;}
+.card{background:#fff;border-radius:16px;padding:16px;margin-bottom:16px;}
+button{background:#4a6cff;color:#fff;border:none;border-radius:10px;padding:8px 12px;margin:4px;}
+.slider{width:100%;}
+.hidden{display:none;}
+</style>
+</head>
+
+<body>
+<h2>📘 作文評分系統 Ultimate AI</h2>
+
+<div class="card">
+模式：
+<select id="mode">
+<option value="teacher">教師模式</option>
+<option value="student">學生模式</option>
+</select>
+
+年段：
+<select id="grade">
+<option>國小</option>
+<option>國中</option>
+<option selected>高中</option>
+</select>
+
+語言：
+<select id="lang">
+<option value="zh">中文</option>
+<option value="en">英文(高中)</option>
+</select>
+</div>
+
+<div class="card">
+📷 OCR拍照辨識：
+<input type="file" id="imgInput" accept="image/*">
+<p id="ocrText"></p>
+</div>
+
+<div id="scoreArea" class="card">
+<h3>評分項目（可增減＋權重）</h3>
+<div id="dims"></div>
+<button onclick="addDim()">➕新增項目</button>
+</div>
+
+<div class="card"><canvas id="radar"></canvas></div>
+
+<div class="card">
+<h3>📊 評分結果</h3>
+<p id="total"></p>
+<p id="level"></p>
+<p id="comment"></p>
+</div>
+
+<div class="card">
+<h3>🔍 AI診斷報告</h3>
+<p id="diagnosis"></p>
+<h3>✏️ 修改建議</h3>
+<p id="advice"></p>
+<h3>🧠 示範修正文</h3>
+<p id="rewrite"></p>
+</div>
+
+<div id="exportArea" class="card">
+<button onclick="exportPDF()">PDF</button>
+<button onclick="exportExcel()">Excel</button>
+</div>
+
+<script>
+let dims=[
+{name:"內容深度",score:8,weight:20},
+{name:"結構組織",score:8,weight:20},
+{name:"語言表達",score:8,weight:20},
+{name:"邏輯推理",score:8,weight:20},
+{name:"創意觀點",score:8,weight:20},
+];
+
+let essayText="";
+
+function render(){
+let area=document.getElementById("dims");
+area.innerHTML="";
+dims.forEach((d,i)=>{
+area.innerHTML+=`
+${d.name} 分:${d.score} 權重:${d.weight}%
+<input type="range" min="0" max="10" value="${d.score}" class="slider"
+oninput="updateScore(${i},this.value)">
+<input type="number" value="${d.weight}" min="0" max="100"
+onchange="updateWeight(${i},this.value)">%
+<button onclick="removeDim(${i})">刪</button><br>`;
+});
+updateAll();
+}
+
+function updateScore(i,v){dims[i].score=parseInt(v);updateAll();}
+function updateWeight(i,v){dims[i].weight=parseInt(v);updateAll();}
+function addDim(){dims.push({name:"新項目",score:5,weight:20});render();}
+function removeDim(i){dims.splice(i,1);render();}
+
+function expertAdjust(text){
+let logicWords=["因此","然而","所以","但是","therefore","however"];
+let logicCount=logicWords.reduce((a,k)=>a+(text.split(k).length-1),0);
+dims.forEach(d=>{
+if(d.name.includes("邏輯")) d.score=Math.min(10,d.score+logicCount);
+});
+}
+
+function calcTotal(){
+let sum=0;
+dims.forEach(d=>sum+=d.score*(d.weight/100));
+return Math.round(sum*10);
+}
+
+function level(score){
+if(score>=90) return "A";
+if(score>=80) return "B";
+if(score>=70) return "C";
+if(score>=60) return "D";
+return "E";
+}
+
+function commentGen(){
+let g=document.getElementById("grade").value;
+let weak=dims.reduce((m,d)=>d.score<m.score?d:m,dims[0]);
+if(g==="國小") return `整體表現不錯，建議加強「${weak.name}」，持續練習可更加進步。`;
+if(g==="國中") return `內容尚具基礎，但「${weak.name}」仍可補強論證與結構連貫性。`;
+return `論述方向明確，但「${weak.name}」較弱，建議深化分析並強化邏輯推演。`;
+}
+
+function diagnose(text){
+let issues=[];
+if(text.length<200) issues.push("篇幅略短，論述發展不足");
+if((text.match(/因為/g)||[]).length>3) issues.push("句型重複，建議增加變化");
+if(!text.includes("因此")&&!text.includes("所以")) issues.push("邏輯銜接詞偏少");
+return issues.join("；")||"整體結構完整，無明顯偏題問題";
+}
+
+function adviceGen(){
+let g=document.getElementById("grade").value;
+if(g==="國小") return "建議加入更多生活例子，讓內容更具體生動。";
+if(g==="國中") return "可補充具體事例與轉折句，使論證更完整。";
+return "建議深化論點分析並補強關鍵例證，以提升說服力。";
+}
+
+function rewriteDemo(){
+return "【示例修正文】因此，透過具體例證與層層推論，可使論述更具說服力與深度。";
+}
+
+let chart;
+function updateChart(){
+let ctx=document.getElementById("radar");
+if(chart)chart.destroy();
+chart=new Chart(ctx,{
+type:"radar",
+data:{labels:dims.map(d=>d.name),
+datasets:[{data:dims.map(d=>d.score)}]}
+});
+}
+
+function updateAll(){
+updateChart();
+let t=calcTotal();
+document.getElementById("total").innerText="總分："+t;
+document.getElementById("level").innerText="等級："+level(t);
+document.getElementById("comment").innerText=commentGen();
+document.getElementById("diagnosis").innerText=diagnose(essayText);
+document.getElementById("advice").innerText=adviceGen();
+document.getElementById("rewrite").innerText=rewriteDemo();
+}
+
+document.getElementById("imgInput").onchange=async e=>{
+let file=e.target.files[0];
+if(!file)return;
+document.getElementById("ocrText").innerText="辨識中...";
+const {data:{text}}=await Tesseract.recognize(file,"chi_tra+eng");
+essayText=text;
+document.getElementById("ocrText").innerText=text;
+expertAdjust(text);
+render();
+};
+
+document.getElementById("mode").onchange=e=>{
+let s=e.target.value==="student";
+document.getElementById("scoreArea").classList.toggle("hidden",s);
+document.getElementById("exportArea").classList.toggle("hidden",s);
+};
+
+async function exportPDF(){
+const {jsPDF}=window.jspdf;
+let pdf=new jsPDF();
+pdf.text("作文評分報告",10,10);
+dims.forEach((d,i)=>{
+pdf.text(`${d.name}:${d.score}(權重${d.weight}%)`,10,20+i*8);
+});
+pdf.text("總分:"+calcTotal(),10,70);
+pdf.text("等級:"+level(calcTotal()),10,80);
+pdf.text("診斷:"+diagnose(essayText),10,90);
+pdf.text("建議:"+adviceGen(),10,100);
+pdf.save("report.pdf");
+}
+
+function exportExcel(){
+let data=[["項目","分數","權重"]];
+dims.forEach(d=>data.push([d.name,d.score,d.weight]));
+data.push(["總分",calcTotal()]);
+data.push(["等級",level(calcTotal())]);
+data.push(["診斷",diagnose(essayText)]);
+let ws=XLSX.utils.aoa_to_sheet(data);
+let wb=XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(wb,ws,"評分");
+XLSX.writeFile(wb,"report.xlsx");
+}
+
+render();
+</script>
+</body>
+</html>
